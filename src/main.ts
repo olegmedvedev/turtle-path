@@ -51,6 +51,8 @@ async function boot() {
       if (!world.tutorial) save('turtleTutorial', 'done');
     },
     haptic,
+    tuck() { world.tuck(); },
+    tutorial() { unlockAudio(); world.newGame(true); },
   });
   // for the smoke check and console debugging
   Object.assign(window, { app, world, view });
@@ -68,7 +70,8 @@ async function boot() {
   app.stage.hitArea = app.screen;
   app.stage.on('pointerdown', (e: FederatedPointerEvent) => {
     unlockAudio();
-    if (drag) return;
+    // a second finger while steering is the quickest way to hide
+    if (drag) { world.tuck(); return; }
     drag = { id: e.pointerId, lastX: e.global.x, downX: e.global.x, downT: performance.now(), armed: world.state === 'play' };
     action();
   });
@@ -80,7 +83,7 @@ async function boot() {
   const release = (e: FederatedPointerEvent) => {
     if (drag?.id !== e.pointerId) return;
     // a short touch that did not travel is a tap; anything else was steering
-    if (drag.armed && performance.now() - drag.downT < 220 && Math.abs(e.global.x - drag.downX) < 8 * view.k) world.tuck();
+    if (drag.armed && performance.now() - drag.downT < 200 && Math.abs(e.global.x - drag.downX) < 6 * view.k) world.tuck();
     drag = undefined;
   };
   app.stage.on('pointerup', release).on('pointerupoutside', release);
@@ -104,6 +107,11 @@ async function boot() {
 
   // the renderer's own event fires after app.screen has the new size; window 'resize' fires before
   app.renderer.on('resize', () => view.layout());
+  // the pixel ratio changes when a window moves between monitors or the browser zooms
+  window.addEventListener('resize', () => {
+    const res = Math.min(window.devicePixelRatio || 1, 3);
+    if (res !== app.renderer.resolution) { app.renderer.resolution = res; app.resize(); }
+  });
   document.addEventListener('visibilitychange', () => {
     suspendAudio(document.hidden);
     if (document.hidden && world.state === 'play') world.state = 'pause';
@@ -117,7 +125,8 @@ async function boot() {
 
   app.ticker.add(ticker => {
     const dt = Math.min(0.05, ticker.deltaMS / 1000);
-    if (view.freeze > 0) view.freeze -= dt; else world.update(dt);
+    // the first lesson plays in slow motion while the turtle is talking, so there is time to read
+    if (view.freeze > 0) view.freeze -= dt; else world.update(world.inTutorial && view.talking ? dt * 0.55 : dt);
     for (const ev of world.events.splice(0)) view.handle(ev);
     view.frame(dt);
   });

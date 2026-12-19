@@ -6,6 +6,7 @@ export const LANG_LABEL: Record<Lang, string> = { en: 'EN', ru: 'RU', el: 'ΕΛ'
 
 const en = {
   title: 'TURTLE PATH', place: 'Lara Beach, Cyprus', tapStart: 'Tap to start', best: 'Best: {n}',
+  reached: 'Level reached: {n}',
   lvl: 'Lv. {n}', pause: 'PAUSE', tapResume: 'Tap to continue',
   win: 'SPLASH!', delivered: 'Hatchlings delivered: {n}', noneDelivered: 'No hatchlings made it. Look for nests!',
   chooseUp: 'Pick an upgrade', cont: 'Tap to continue',
@@ -45,6 +46,7 @@ type Dict = typeof en;
 
 const ru: Dict = {
   title: 'ЧЕРЕПАШИЙ ПУТЬ', place: 'Пляж Лара, Кипр', tapStart: 'Нажми, чтобы начать', best: 'Рекорд: {n}',
+  reached: 'Дошёл до уровня: {n}',
   lvl: 'Ур. {n}', pause: 'ПАУЗА', tapResume: 'Нажми, чтобы продолжить',
   win: 'ПЛЮХ!', delivered: 'Малышей доведено: {n}', noneDelivered: 'Никто из малышей не дошёл. Ищи гнёзда!',
   chooseUp: 'Выбери улучшение', cont: 'Нажми, чтобы продолжить',
@@ -82,6 +84,7 @@ const ru: Dict = {
 
 const el: Dict = {
   title: 'Ο ΔΡΟΜΟΣ ΤΗΣ ΧΕΛΩΝΑΣ', place: 'Παραλία Λάρα, Κύπρος', tapStart: 'Πάτα για να ξεκινήσεις', best: 'Ρεκόρ: {n}',
+  reached: 'Έφτασες στο επίπεδο: {n}',
   lvl: 'Επ. {n}', pause: 'ΠΑΥΣΗ', tapResume: 'Πάτα για να συνεχίσεις',
   win: 'ΠΛΑΤΣ!', delivered: 'Χελωνάκια που έφτασαν: {n}', noneDelivered: 'Κανένα χελωνάκι δεν έφτασε. Ψάξε για φωλιές!',
   chooseUp: 'Διάλεξε αναβάθμιση', cont: 'Πάτα για να συνεχίσεις',

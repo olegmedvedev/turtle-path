@@ -172,16 +172,21 @@ export function panel(w: number, h: number, fill = 0xffffff) {
     .roundRect(-w / 2, -h / 2, w, h, 10).fill(fill).stroke({ width: 3, color: INK });
 }
 
-export function bubble(text: string, tailX: number) {
-  const c = new Container(), tx = plain(text, 15, 250), w = Math.max(120, tx.width + 28), h = tx.height + 22;
-  const tail = Math.max(-w / 2 + 24, Math.min(w / 2 - 24, tailX));
-  c.addChild(
-    new Graphics().roundRect(-w / 2 + 4, -h / 2 + 4, w, h, 16).fill(INK)
-      .poly([tail - 10, h / 2 - 2, tail + 10, h / 2 - 2, tailX, h / 2 + 24]).fill(0xffffff).stroke({ width: 3, color: INK })
-      .roundRect(-w / 2, -h / 2, w, h, 16).fill(0xffffff).stroke({ width: 3, color: INK })
-      .rect(tail - 8.5, h / 2 - 4, 17, 4).fill(0xffffff),
-    tx,
-  );
+// narration box with the turtle's face: sits at the top, away from the lane the player is watching
+export function caption(text: string) {
+  const c = new Container(), tx = plain(text, 14, 196, 'left'), w = 264, h = Math.max(54, tx.height + 20);
+  const face = new Turtle(0.95);
+  face.pose(0, false); face.c.position.set(-w / 2 + 26, 6);
+  tx.position.set(-w / 2 + 52, 0);
+  c.addChild(panel(w, h, 0xfff6c9), face.c, tx);
+  c.pivot.y = -h / 2;
+  return c;
+}
+
+export function shellButton() {
+  const c = new Container(), tu = new Turtle(1);
+  tu.pose(0, true);
+  c.addChild(new Graphics().circle(3, 3, 27).fill(INK).circle(0, 0, 27).fill(0x4fc3f7).stroke({ width: 3, color: INK }), tu.c);
   return c;
 }
 
@@ -198,8 +203,9 @@ export function rocks() {
     .ellipse(-75, -4, 14, 9).fill(0x8d8a82).stroke(OUT).ellipse(67, -5, 11, 8).fill(0x8d8a82).stroke(OUT);
 }
 
-export function icon(kind: 'pause' | 'play' | 'sound' | 'mute') {
+export function icon(kind: 'pause' | 'play' | 'sound' | 'mute' | 'help') {
   const g = new Graphics().circle(0, 0, 17).fill(0xffe14d).stroke(OUT);
+  if (kind === 'help') return g.moveTo(-4, -5).quadraticCurveTo(-4, -10, 0, -10).quadraticCurveTo(5, -10, 5, -5).quadraticCurveTo(5, -2, 0, 1).lineTo(0, 3).stroke({ width: 3, color: INK }).circle(0, 8, 2).fill(INK);
   if (kind === 'pause') g.rect(-7, -7, 5, 14).rect(2, -7, 5, 14).fill(INK);
   else if (kind === 'play') g.poly([-5, -8, 8, 0, -5, 8]).fill(INK);
   else {

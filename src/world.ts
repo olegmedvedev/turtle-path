@@ -47,7 +47,8 @@ export class World {
 
   resize(H: number) { this.H = H; this.ty = H - 210; }
 
-  newGame() {
+  newGame(replayTutorial = false) {
+    if (replayTutorial) this.tutorial = true;
     this.level = 1; this.saved = 0; this.score = 0; this.streak = 0; this.newBest = false;
     this.maxLives = 3; this.lives = 3;
     for (const id of UP_IDS) this.ups[id] = 0;
@@ -113,7 +114,8 @@ export class World {
     const away = this.x < W / 2 ? 1 : -1;
     const steps: [number, string, () => void][] = [
       [40, 'tutSteer', () => {}],
-      [300, 'tutNest', () => this.add('nest', clampX(this.x + away * 80), -40, { r: 18 })],
+      // in the turtle's own lane: a missed nest would leave nothing to protect when the crab arrives
+      [300, 'tutNest', () => this.add('nest', this.x, -40, { r: 18 })],
       [1000, 'tutDodge', () => this.add('bed', this.x, -40, { r: 20 })],
       [1500, 'tutShells', () => this.trail(clampX(this.x + away * 60), away)],
       [2000, 'tutCrab', () => this.crab(away > 0 ? 30 : W - 30, away)],
@@ -142,7 +144,11 @@ export class World {
     else if (kind === 'rut') {
       // a rut across the whole beach cannot be dodged, only slid over inside the shell
       const full = Math.random() < 0.4 && this.dist - this.lastFullRut > this.speed * 5;
-      if (full) this.lastFullRut = this.dist;
+      if (full) {
+        this.lastFullRut = this.dist;
+        // the only way past is the shell, so it must be recharged by the time the rut arrives
+        this.tuckCd = Math.min(this.tuckCd, Math.max(0, (this.ty + 40) / this.speed - 0.6));
+      }
       this.add('rut', full ? W / 2 : 75 + Math.random() * (W - 150), -40, { w: full ? W + 40 : 150 });
     } else {
       // half of the static obstacles land in the turtle's lane, so standing still or hugging an edge does not win
@@ -152,7 +158,10 @@ export class World {
   }
 
   private onHit() {
-    this.lives--; this.streak = 0; this.invuln = 1.5;
+    this.streak = 0; this.invuln = 1.5;
+    // nobody should lose the run while still being taught the rules
+    if (this.inTutorial) return this.emit('hit');
+    this.lives--;
     if (this.lives > 0) return this.emit('hit');
     this.emit('death');
     this.state = 'over'; this.timer = 0.8;

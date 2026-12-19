@@ -1,4 +1,4 @@
-import { Application, Container, Graphics } from 'pixi.js';
+import { Application, Circle, Container, Graphics } from 'pixi.js';
 import { World, W, MAX_BROOD, type Ev, type Ob, type UpId } from './world.ts';
 import * as art from './art.ts';
 import { sfx, isMuted } from './audio.ts';
@@ -17,6 +17,8 @@ export interface Hooks {
   pause(): void;
   mute(): void;
   save(): void;
+  tuck(): void;
+  tutorial(): void;
   haptic(ms: number): void;
 }
 
@@ -38,7 +40,8 @@ export class View {
   private hud = new Container(); private barFill = new Graphics(); private hearts = new Container();
   private lvlText = art.label('', 15); private scoreText = art.label('', 15);
   private buttons = new Container(); private overlay = new Container();
-  private bubble?: Container; private bubbleLife = 0;
+  private caption?: Container; private captionLife = 0;
+  private shellBtn = art.shellButton(); private shellRing = new Graphics();
   private parts: Part[] = []; private pops: Pop[] = [];
   private trauma = 0; private shakeT = 0; private flash = 0; private squash = 0; private trailT = 0;
   private safeTop = 0; private lastDist = 0;
@@ -60,7 +63,9 @@ export class View {
     this.hud.label = 'hud';
     shellIcon.position.set(232, 46); this.lvlText.position.set(76, 46); this.hearts.position.set(118, 46);
     this.scoreText.anchor.set(0, 0.5); this.scoreText.position.set(246, 46);
-    this.root.addChild(this.scene, this.tintG, this.moon, this.flashG, this.hud, this.overlay, this.maskG);
+    this.shellBtn.eventMode = 'static'; this.shellBtn.hitArea = new Circle(0, 0, 34);
+    this.shellBtn.on('pointerdown', e => { e.stopPropagation(); this.hooks.tuck(); });
+    this.root.addChild(this.scene, this.tintG, this.moon, this.flashG, this.shellBtn, this.shellRing, this.hud, this.overlay, this.maskG);
     this.root.mask = this.maskG;
     app.stage.addChild(this.root);
     this.layout();
@@ -82,7 +87,8 @@ export class View {
     this.dots.fill({ color: 0xb5822f, alpha: 0.28 });
     this.tintG.clear().rect(0, 0, W, H).fill(0xffffff);
     this.flashG.clear().rect(0, 0, W, H).fill(0xdc281e);
-    this.hud.y = this.safeTop; this.moon.position.set(W - 36, this.safeTop + 150);
+    this.hud.y = this.safeTop; this.moon.position.set(W - 36, this.safeTop + 190);
+    this.shellBtn.position.set(W - 40, H - 56);
     this.overlayKey = '';
   }
 
@@ -132,11 +138,14 @@ export class View {
     }
   }
 
+  get talking() { return this.caption !== undefined; }
+
   private say(key: Key) {
-    this.bubble?.destroy({ children: true });
-    this.bubble = art.bubble(t(key), 0);
-    this.bubbleLife = 5.5;
-    this.scene.addChild(this.bubble);
+    this.caption?.destroy({ children: true });
+    this.caption = art.caption(t(key));
+    this.caption.position.set(W / 2, 74);
+    this.captionLife = 5.5;
+    this.hud.addChild(this.caption);
   }
 
   private syncEnts(obs: Ob[]) {
@@ -153,7 +162,7 @@ export class View {
       const waiting = o.wait > 0;
       e.art.visible = !waiting;
       if (e.warn) { e.warn.visible = waiting; e.warn.scale.set(1 + 0.15 * Math.sin(w.t * 14)); }
-      if (waiting) { e.c.position.set(o.vx > 0 ? 24 : W - 24, this.safeTop + 104); continue; }
+      if (waiting) { e.c.position.set(o.vx > 0 ? 24 : W - 24, this.safeTop + 100); continue; }
       e.c.position.set(o.x, o.y);
       if (o.kind === 'crab') { e.art.rotation = Math.sin(w.t * 12 + o.id) * 0.14; e.art.y = Math.abs(Math.sin(w.t * 12 + o.id)) * -2; }
       else if (o.kind === 'shell') { e.art.y = Math.sin(w.t * 5 + o.id) * 2; e.art.rotation = Math.sin(w.t * 3 + o.id) * 0.15; }
@@ -168,24 +177,28 @@ export class View {
     for (const child of o.removeChildren()) child.destroy({ children: true });
     const at = <T extends Container>(c: T, y: number, x = W / 2) => { c.position.set(x, y); o.addChild(c); return c; };
     const dim = () => o.addChild(new Graphics().rect(0, 0, W, H).fill({ color: art.INK, alpha: 0.5 }));
+    const langs = (y: number) => LANGS.forEach((l, i) => {
+      const b = at(new Container(), y, W / 2 + (i - 1) * 80);
+      b.addChild(art.panel(68, 44, l === getLang() ? 0xffe14d : 0xffffff), art.plain(LANG_LABEL[l], 17));
+      b.eventMode = 'static'; b.cursor = 'pointer';
+      b.on('pointerdown', e => { e.stopPropagation(); this.hooks.lang(l); });
+    });
     if (w.state === 'menu') {
-      at(art.label(t('title'), 36, 0xffe14d, 330), mid - 160).rotation = -0.05;
-      at(art.label(t('place'), 16), mid - 95);
-      LANGS.forEach((l, i) => {
-        const b = at(new Container(), mid - 40, W / 2 + (i - 1) * 76);
-        b.addChild(art.panel(64, 38, l === getLang() ? 0xffe14d : 0xffffff), art.plain(LANG_LABEL[l], 16));
-        b.eventMode = 'static'; b.cursor = 'pointer';
-        b.on('pointerdown', e => { e.stopPropagation(); this.hooks.lang(l); });
-      });
-      at(art.label(t('tapStart'), 21, 0xffe14d, 320), mid + 40);
-      if (w.best) at(art.label(t('best', { n: w.best }), 16), mid + 85);
+      // everything sits between the HUD and the turtle, whatever the screen height
+      const top = this.safeTop + 78, span = w.ty - 50 - top, y = (f: number) => top + span * f;
+      at(art.label(t('title'), span < 330 ? 30 : 36, 0xffe14d, 330), y(0.15)).rotation = -0.05;
+      at(art.label(t('place') + (w.best ? '\n' + t('best', { n: w.best }) : ''), 15, 0xffffff, 320), y(0.4));
+      langs(y(0.6));
+      at(art.label(t('tapStart'), 20, 0xffe14d, 320), y(0.88));
     } else if (w.state === 'pause') {
-      dim(); at(art.label(t('pause'), 36, 0xffe14d), mid - 20); at(art.label(t('tapResume'), 17, 0xffffff, 320), mid + 30);
+      dim(); at(art.label(t('pause'), 36, 0xffe14d), mid - 70); at(art.label(t('tapResume'), 17, 0xffffff, 320), mid - 20);
+      langs(mid + 50);
     } else if (w.state === 'over') {
-      dim(); at(art.burst(t('over'), 0xff5a4d, 70), mid - 110);
-      at(art.label(t('savedN', { n: w.saved }), 18, 0xffffff, 320), mid - 15);
-      at(art.label(w.newBest ? t('newBest', { n: w.score }) : t('scoreBest', { n: w.score, b: w.best }), 18, w.newBest ? 0xffe14d : 0xffffff, 320), mid + 20);
-      at(art.label(t('again'), 20, 0xffe14d, 320), mid + 75);
+      dim(); at(art.burst(t('over'), 0xff5a4d, 64), mid - 130);
+      at(art.label(t('reached', { n: w.level }), 17, 0xffffff, 320), mid - 40);
+      at(art.label(t('savedN', { n: w.saved }), 17, 0xffffff, 320), mid - 8);
+      at(art.label(w.newBest ? t('newBest', { n: w.score }) : t('scoreBest', { n: w.score, b: w.best }), 17, w.newBest ? 0xffe14d : 0xffffff, 320), mid + 24);
+      at(art.label(t('again'), 20, 0xffe14d, 320), mid + 80);
     } else if (w.state === 'win') {
       dim();
       const top = Math.max(this.safeTop + 100, mid - 250);
@@ -211,11 +224,14 @@ export class View {
     for (const child of this.buttons.removeChildren()) child.destroy({ children: true });
     const add = (kind: Parameters<typeof art.icon>[0], x: number, act: () => void) => {
       const b = art.icon(kind);
-      b.position.set(x, 46); b.eventMode = 'static'; b.cursor = 'pointer';
+      // the drawn circle is 34 px; fingers need about 48
+      b.position.set(x, 46); b.eventMode = 'static'; b.cursor = 'pointer'; b.hitArea = new Circle(0, 0, 26);
       b.on('pointerdown', e => { e.stopPropagation(); act(); });
       this.buttons.addChild(b);
     };
     if (this.w.state === 'play' || this.w.state === 'pause') add(this.w.state === 'pause' ? 'play' : 'pause', 26, this.hooks.pause);
+    // replaying the lesson only makes sense once it has been seen
+    else if (this.w.state === 'menu' && !this.w.tutorial) add('help', 26, this.hooks.tutorial);
     add(isMuted() ? 'mute' : 'sound', W - 26, this.hooks.mute);
   }
 
@@ -260,11 +276,7 @@ export class View {
       b.pose(playing ? Math.sin(w.t * 10 + i * 1.3) * 0.5 : 0, hidden);
     });
     this.ring.clear();
-    if (playing && (hidden || w.tuckCd > 0)) {
-      const a0 = -Math.PI / 2, a1 = a0 + Math.PI * 2 * (hidden ? 1 : 1 - w.tuckCd / w.tuckCooldown);
-      this.ring.moveTo(w.x + 24 * Math.cos(a0), w.ty + 24 * Math.sin(a0)).arc(w.x, w.ty, 24, a0, a1)
-        .stroke({ width: 4, color: hidden ? 0x4fc3f7 : 0xffffff, alpha: hidden ? 1 : 0.7 });
-    }
+    if (playing && hidden) this.ring.circle(w.x, w.ty, 24).stroke({ width: 4, color: 0x4fc3f7 });
 
     this.trailT -= dt;
     if (playing && this.trailT <= 0) {
@@ -286,14 +298,21 @@ export class View {
     }
     this.pops = this.pops.filter(p => p.life > 0);
 
-    if (this.bubble) {
-      if (playing) this.bubbleLife -= dt;
-      if (this.bubbleLife <= 0 || w.state === 'menu' || w.state === 'over') { this.bubble.destroy({ children: true }); this.bubble = undefined; }
-      else {
-        const half = this.bubble.width / 2 + 6;
-        this.bubble.position.set(Math.max(half, Math.min(W - half, w.x)), w.ty - 62 - this.bubble.height / 2);
-        this.bubble.alpha = Math.min(1, this.bubbleLife * 3);
-      }
+    if (this.caption) {
+      if (playing) this.captionLife -= dt;
+      if (this.captionLife <= 0 || w.state === 'menu' || w.state === 'over') { this.caption.destroy({ children: true }); this.caption = undefined; }
+      else { this.caption.alpha = Math.min(1, this.captionLife * 3); this.caption.visible = playing; }
+    }
+
+    // the shell button doubles as the cooldown gauge, so readiness is visible without looking at the turtle
+    const ready = w.tucked <= 0 && w.tuckCd <= 0;
+    this.shellBtn.visible = this.shellRing.visible = playing;
+    this.shellBtn.alpha = ready ? 1 : 0.45;
+    this.shellBtn.scale.set(ready && !this.reduceMotion ? 1 + 0.05 * Math.sin(w.t * 6) : 1);
+    this.shellRing.clear();
+    if (!ready && w.tucked <= 0) {
+      const { x: bx, y: by } = this.shellBtn, a0 = -Math.PI / 2;
+      this.shellRing.moveTo(bx, by - 31).arc(bx, by, 31, a0, a0 + Math.PI * 2 * (1 - w.tuckCd / w.tuckCooldown)).stroke({ width: 5, color: 0xffe14d });
     }
 
     this.tintG.tint = ph.tint; this.tintG.alpha = ph.alpha;
@@ -309,7 +328,7 @@ export class View {
       for (const child of this.hearts.removeChildren()) child.destroy();
       for (let i = 0; i < w.maxLives; i++) { const h = art.heart(i < w.lives); h.x = i * 21; this.hearts.addChild(h); }
     }
-    const bk = `${w.state}|${isMuted()}`;
+    const bk = `${w.state}|${isMuted()}|${w.tutorial}`;
     if (bk !== this.buttonsKey) { this.buttonsKey = bk; this.rebuildButtons(); }
     const ok = `${w.state}|${getLang()}|${w.choices.join()}|${w.level}`;
     if (ok !== this.overlayKey) { this.overlayKey = ok; this.rebuildOverlay(); }
