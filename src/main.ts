@@ -32,13 +32,14 @@ async function boot() {
   world.best = Number(load('turtleBest')) || 0;
   world.tutorial = load('turtleTutorial') !== 'done';
   world.seenLevel = Number(load('turtleSeen')) || 1;
+  for (const key of (load('turtleTips') || '').split(',')) if (key) world.tips[key] = true;
   setMuted(load('turtleMuted') === '1');
   const stored = load('turtleLang');
   setLang(LANGS.includes(stored as Lang) ? stored as Lang : detectLang());
 
   const togglePause = () => {
     if (world.state === 'play') world.state = 'pause';
-    else if (world.state === 'pause') world.state = 'play';
+    else if (world.state === 'pause') world.resume();
   };
   const view = new View(app, world, {
     upgrade(id: UpId) { if (world.timer <= 0) { sfx.pick(); world.nextLevel(id); } },
@@ -48,11 +49,13 @@ async function boot() {
     save() {
       save('turtleBest', String(world.best));
       save('turtleSeen', String(world.seenLevel));
+      save('turtleTips', Object.keys(world.tips).join(','));
       if (!world.tutorial) save('turtleTutorial', 'done');
     },
     haptic,
     tuck() { world.tuck(); },
     tutorial() { unlockAudio(); world.newGame(true); },
+    menu() { world.toMenu(); },
   });
   // for the smoke check and console debugging
   Object.assign(window, { app, world, view });
@@ -60,7 +63,7 @@ async function boot() {
   const action = () => {
     if (world.timer > 0) return;
     if (world.state === 'menu' || world.state === 'over') world.newGame();
-    else if (world.state === 'pause') world.state = 'play';
+    else if (world.state === 'pause') world.resume();
     else if (world.state === 'win' && !world.choices.length) world.nextLevel();
   };
 
@@ -119,8 +122,13 @@ async function boot() {
   if (Capacitor.isNativePlatform()) {
     await App.addListener('backButton', () => {
       if (world.state === 'play' || world.state === 'pause') togglePause();
-      else App.exitApp().catch(report);
+      else if (world.state === 'over') world.toMenu();
+      else if (world.state === 'menu') App.exitApp().catch(report);
+      // on the upgrade screen Back does nothing: leaving from there would throw the run away
     });
+    // visibilitychange is not guaranteed in a WebView when the app is sent to the background
+    await App.addListener('pause', () => { suspendAudio(true); if (world.state === 'play') world.state = 'pause'; });
+    await App.addListener('resume', () => suspendAudio(false));
   }
 
   app.ticker.add(ticker => {

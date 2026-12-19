@@ -217,16 +217,34 @@ export function icon(kind: 'pause' | 'play' | 'sound' | 'mute' | 'help') {
 }
 
 const UP_COLOR: Record<UpId, number> = {
-  heart: 0xff8fa3, magnet: 0xffc1e3, quick: 0xffe14d, long: 0x9be7ff,
-  twins: 0xb9f6a5, pearl: 0xe1d5ff, guard: 0xffd08a, scout: 0xcfd8dc,
+  heart: 0xff8fa3, magnet: 0xcfd8dc, quick: 0xffe14d, long: 0x9be7ff,
+  twins: 0xb9f6a5, pride: 0xe1d5ff, guard: 0xffd08a, dare: 0xffb199,
 };
+// every upgrade gets its own symbol, so two cards never look alike
 export function upIcon(id: UpId) {
-  const c = new Container();
+  const c = new Container(), g = new Graphics();
   c.addChild(new Graphics().circle(0, 0, 22).fill(UP_COLOR[id]).stroke(OUT));
   if (id === 'heart') { const h = heart(true); h.scale.set(1.3); c.addChild(h); }
-  else if (id === 'magnet' || id === 'pearl') { const s = shell(); s.scale.set(0.9); c.addChild(s); }
-  else if (id === 'twins' || id === 'guard') { const n = nest(); n.scale.set(0.8); c.addChild(n); }
-  else if (id === 'scout') { const b = bird(); b.scale.set(0.7); c.addChild(b); }
-  else { const tu = new Turtle(0.9); tu.pose(0, id === 'long'); c.addChild(tu.c); }
+  else if (id === 'twins') { const n = nest(); n.scale.set(0.8); c.addChild(n); }
+  else if (id === 'long') { const tu = new Turtle(0.9); tu.pose(0, true); c.addChild(tu.c); }
+  else if (id === 'magnet') {
+    g.moveTo(-9, 10).lineTo(-9, -2).arc(0, -2, 9, Math.PI, 0).lineTo(9, 10).stroke({ width: 9, color: INK })
+      .moveTo(-9, 10).lineTo(-9, -2).arc(0, -2, 9, Math.PI, 0).lineTo(9, 10).stroke({ width: 5, color: 0xff4d4d })
+      .rect(-12, 6, 6, 5).rect(6, 6, 6, 5).fill(0xffffff).stroke({ width: 1.5, color: INK });
+  } else if (id === 'quick') {
+    g.circle(0, 0, 13).fill(0xffffff).stroke(OUT).moveTo(0, 0).lineTo(0, -8).moveTo(0, 0).lineTo(6, 3).stroke({ width: 2.5, color: INK });
+  } else if (id === 'pride') g.star(0, 0, 5, 14, 6.5).fill(0xffe14d).stroke(OUT);
+  else if (id === 'guard') {
+    g.poly([0, -14, 12, -9, 10, 5, 0, 14, -10, 5, -12, -9]).fill(0x4fc3f7).stroke(OUT).poly([0, -14, 0, 14, -10, 5, -12, -9]).fill({ color: 0xffffff, alpha: 0.35 });
+  } else g.poly([3, -15, -8, 2, -1, 2, -4, 15, 9, -3, 1, -3]).fill(0xffe14d).stroke(OUT);
+  c.addChild(g);
+  return c;
+}
+
+// small counter for the brood: how many follow now and how many are needed for the heart
+export function badge() {
+  const c = new Container(), tu = new Turtle(0.55);
+  tu.pose(0, false); tu.c.position.set(-18, 2);
+  c.addChild(panel(72, 34), tu.c);
   return c;
 }
