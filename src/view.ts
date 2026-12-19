@@ -1,0 +1,320 @@
+import { Application, Container, Graphics } from 'pixi.js';
+import { World, W, MAX_BROOD, type Ev, type Ob, type UpId } from './world.ts';
+import * as art from './art.ts';
+import { sfx, isMuted } from './audio.ts';
+import { t, fact, upName, upDesc, getLang, LANGS, LANG_LABEL, type Key, type Lang } from './i18n.ts';
+
+const PHASES = [
+  { sand: 0xf8dc9c, sea: 0x3bb3d1, tint: 0xffbe8c, alpha: 0.12, night: false },
+  { sand: 0xf6d489, sea: 0x2aa7c9, tint: 0xffffff, alpha: 0, night: false },
+  { sand: 0xf2bf7a, sea: 0x2f8fb5, tint: 0xff6428, alpha: 0.2, night: false },
+  { sand: 0xf6d489, sea: 0x2aa7c9, tint: 0x0f1950, alpha: 0.4, night: true },
+];
+
+export interface Hooks {
+  upgrade(id: UpId): void;
+  lang(l: Lang): void;
+  pause(): void;
+  mute(): void;
+  save(): void;
+  haptic(ms: number): void;
+}
+
+interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number }
+interface Pop { c: Container; life: number; max: number; rise: number }
+interface Ent { c: Container; art: Container; warn?: Container }
+
+export class View {
+  root = new Container();
+  freeze = 0;
+  k = 1;
+  private scene = new Container();
+  private sand = new Graphics(); private dots = new Graphics(); private seaG = new Graphics();
+  private sign = art.sign(); private rocks = art.rocks(); private moon = new Graphics();
+  private ents = new Container(); private entMap = new Map<number, Ent>();
+  private leader = new art.Turtle(1); private babies: art.Turtle[] = [];
+  private ring = new Graphics(); private fxG = new Graphics(); private popLayer = new Container();
+  private tintG = new Graphics(); private flashG = new Graphics(); private maskG = new Graphics();
+  private hud = new Container(); private barFill = new Graphics(); private hearts = new Container();
+  private lvlText = art.label('', 15); private scoreText = art.label('', 15);
+  private buttons = new Container(); private overlay = new Container();
+  private bubble?: Container; private bubbleLife = 0;
+  private parts: Part[] = []; private pops: Pop[] = [];
+  private trauma = 0; private shakeT = 0; private flash = 0; private squash = 0; private trailT = 0;
+  private safeTop = 0; private lastDist = 0;
+  private overlayKey = ''; private heartsKey = ''; private buttonsKey = '';
+  private reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  private app: Application; private w: World; private hooks: Hooks;
+
+  constructor(app: Application, w: World, hooks: Hooks) {
+    this.app = app; this.w = w; this.hooks = hooks;
+    for (let i = 0; i < MAX_BROOD; i++) this.babies.push(new art.Turtle(0.5));
+    this.moon.circle(0, 0, 16).fill(0xfff3b0).stroke({ width: 2.5, color: art.INK }).circle(7, -4, 13).fill(0x5a6aa8);
+    const turtles = new Container();
+    turtles.addChild(...this.babies.map(b => b.c).reverse(), this.leader.c);
+    this.scene.addChild(this.sand, this.dots, this.sign, this.seaG, this.rocks, this.ents, turtles, this.ring, this.fxG, this.popLayer);
+    const shellIcon = art.sprite('shell', 0);
+    shellIcon.scale.set(0.75);
+    this.hud.addChild(new Graphics().roundRect(20, 8, W - 40, 12, 6).fill(0xffffff).stroke({ width: 2.5, color: art.INK }), this.barFill, this.lvlText, this.hearts, shellIcon, this.scoreText, this.buttons);
+    this.hud.label = 'hud';
+    shellIcon.position.set(232, 46); this.lvlText.position.set(76, 46); this.hearts.position.set(118, 46);
+    this.scoreText.anchor.set(0, 0.5); this.scoreText.position.set(246, 46);
+    this.root.addChild(this.scene, this.tintG, this.moon, this.flashG, this.hud, this.overlay, this.maskG);
+    this.root.mask = this.maskG;
+    app.stage.addChild(this.root);
+    this.layout();
+  }
+
+  layout() {
+    const sw = this.app.screen.width, sh = this.app.screen.height, cw = Math.min(sw, sh * 0.7);
+    this.k = cw / W;
+    const H = sh / this.k;
+    const safe = document.getElementById('safe');
+    this.safeTop = safe ? parseFloat(getComputedStyle(safe).paddingTop) / this.k : 0;
+    this.root.scale.set(this.k); this.root.x = (sw - cw) / 2;
+    this.w.resize(H);
+    this.maskG.clear().rect(0, 0, W, H).fill(0xffffff);
+    this.sand.clear().rect(-12, -12, W + 24, H + 24).fill(0xffffff);
+    // halftone dots: the print texture of old comics, and they make the scrolling readable
+    this.dots.clear();
+    for (let y = 0; y < H + 48; y += 24) for (let x = (y / 24) % 2 ? 12 : 0; x < W + 12; x += 24) this.dots.circle(x, y, 2.2);
+    this.dots.fill({ color: 0xb5822f, alpha: 0.28 });
+    this.tintG.clear().rect(0, 0, W, H).fill(0xffffff);
+    this.flashG.clear().rect(0, 0, W, H).fill(0xdc281e);
+    this.hud.y = this.safeTop; this.moon.position.set(W - 36, this.safeTop + 150);
+    this.overlayKey = '';
+  }
+
+  private burstParts(n: number, x: number, y: number, color: number) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 120;
+      this.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.5, max: 0.5, color, size: 2 + Math.random() * 3 });
+    }
+  }
+
+  private pop(c: Container, x: number, y: number, life = 0.8, rise = 30) {
+    c.position.set(Math.max(50, Math.min(W - 50, x)), y);
+    this.popLayer.addChild(c);
+    this.pops.push({ c, life, max: life, rise });
+  }
+  private popText(key: Key, x: number, y: number, color = 0xffffff, vars: Record<string, number> = {}) { this.pop(art.label(t(key, vars), 16, color), x, y); }
+
+  handle(ev: Ev) {
+    const { w } = this, n = ev.n === undefined ? 0 : ev.n;
+    switch (ev.type) {
+      case 'shell':
+        this.burstParts(6, ev.x, ev.y, 0xffd75e); this.pop(art.label('+' + n, 17, 0xffe14d), ev.x, ev.y - 12);
+        this.squash = 0.18; sfx.shell(w.streak); break;
+      case 'hatch':
+        this.burstParts(8, ev.x, ev.y, 0xffffff); this.popText('babyJoin', ev.x, ev.y - 18);
+        this.squash = 0.18; sfx.hatch(); break;
+      case 'hatchFull': this.popText('babyFull', ev.x, ev.y - 18, 0xffe14d); sfx.hatch(); break;
+      case 'hit':
+        this.pop(art.burst(t('pow'), 0xff5a4d), ev.x, ev.y - 30, 0.7, 10); this.burstParts(12, ev.x, ev.y, 0xe0503a);
+        this.trauma = Math.min(1, this.trauma + 0.45); this.freeze = Math.max(this.freeze, 0.05); this.flash = 0.25;
+        sfx.hit(); this.hooks.haptic(80); break;
+      case 'death':
+        this.pop(art.burst(t('pow'), 0xff5a4d, 46), ev.x, ev.y - 30, 0.9, 10); this.burstParts(30, ev.x, ev.y, 0xe0503a);
+        this.trauma = 1; this.freeze = Math.max(this.freeze, 0.12); this.flash = 0.25;
+        sfx.death(); this.hooks.haptic(200); break;
+      case 'lost':
+        this.burstParts(8, ev.x, ev.y, 0x8fd16a); this.popText('babyLost', ev.x, ev.y - 14, 0xffb3a8);
+        this.trauma = Math.min(1, this.trauma + 0.3); sfx.lost(); this.hooks.haptic(40); break;
+      case 'guard': this.popText('guard', ev.x, ev.y - 14, 0xbfe9ff); sfx.block(); break;
+      case 'block': this.pop(art.burst(t('block'), 0x4fc3f7, 40), ev.x, ev.y - 40, 0.7, 10); sfx.block(); break;
+      case 'near': this.popText('near', ev.x, ev.y - 36); sfx.near(); break;
+      case 'tuck': sfx.tuck(); break;
+      case 'win':
+        this.burstParts(30, ev.x, ev.y - 20, 0xd6f3fb); this.pop(art.label('+' + n, 20, 0xffe14d), ev.x, ev.y - 44); sfx.win(); break;
+      case 'say': if (ev.key) this.say(ev.key as Key); break;
+      case 'save': this.hooks.save(); break;
+    }
+  }
+
+  private say(key: Key) {
+    this.bubble?.destroy({ children: true });
+    this.bubble = art.bubble(t(key), 0);
+    this.bubbleLife = 5.5;
+    this.scene.addChild(this.bubble);
+  }
+
+  private syncEnts(obs: Ob[]) {
+    const { w } = this, alive = new Set<number>();
+    for (const o of obs) {
+      alive.add(o.id);
+      let e = this.entMap.get(o.id);
+      if (!e) {
+        e = { c: new Container(), art: art.sprite(o.kind, o.w) };
+        e.c.addChild(e.art);
+        if (o.kind === 'bird') { e.warn = art.warning(); e.c.addChild(e.warn); }
+        this.entMap.set(o.id, e); this.ents.addChild(e.c);
+      }
+      const waiting = o.wait > 0;
+      e.art.visible = !waiting;
+      if (e.warn) { e.warn.visible = waiting; e.warn.scale.set(1 + 0.15 * Math.sin(w.t * 14)); }
+      if (waiting) { e.c.position.set(o.vx > 0 ? 24 : W - 24, this.safeTop + 104); continue; }
+      e.c.position.set(o.x, o.y);
+      if (o.kind === 'crab') { e.art.rotation = Math.sin(w.t * 12 + o.id) * 0.14; e.art.y = Math.abs(Math.sin(w.t * 12 + o.id)) * -2; }
+      else if (o.kind === 'shell') { e.art.y = Math.sin(w.t * 5 + o.id) * 2; e.art.rotation = Math.sin(w.t * 3 + o.id) * 0.15; }
+      else if (o.kind === 'bird') e.art.rotation = Math.atan2(o.vy + w.speed, o.vx) - Math.PI / 2;
+      else if (o.kind === 'fox') e.art.scale.x = 1 + Math.sin(w.t * 10) * 0.06;
+    }
+    for (const [id, e] of this.entMap) if (!alive.has(id)) { e.c.destroy({ children: true }); this.entMap.delete(id); }
+  }
+
+  private rebuildOverlay() {
+    const { w } = this, H = w.H, mid = H / 2, o = this.overlay;
+    for (const child of o.removeChildren()) child.destroy({ children: true });
+    const at = <T extends Container>(c: T, y: number, x = W / 2) => { c.position.set(x, y); o.addChild(c); return c; };
+    const dim = () => o.addChild(new Graphics().rect(0, 0, W, H).fill({ color: art.INK, alpha: 0.5 }));
+    if (w.state === 'menu') {
+      at(art.label(t('title'), 36, 0xffe14d, 330), mid - 160).rotation = -0.05;
+      at(art.label(t('place'), 16), mid - 95);
+      LANGS.forEach((l, i) => {
+        const b = at(new Container(), mid - 40, W / 2 + (i - 1) * 76);
+        b.addChild(art.panel(64, 38, l === getLang() ? 0xffe14d : 0xffffff), art.plain(LANG_LABEL[l], 16));
+        b.eventMode = 'static'; b.cursor = 'pointer';
+        b.on('pointerdown', e => { e.stopPropagation(); this.hooks.lang(l); });
+      });
+      at(art.label(t('tapStart'), 21, 0xffe14d, 320), mid + 40);
+      if (w.best) at(art.label(t('best', { n: w.best }), 16), mid + 85);
+    } else if (w.state === 'pause') {
+      dim(); at(art.label(t('pause'), 36, 0xffe14d), mid - 20); at(art.label(t('tapResume'), 17, 0xffffff, 320), mid + 30);
+    } else if (w.state === 'over') {
+      dim(); at(art.burst(t('over'), 0xff5a4d, 70), mid - 110);
+      at(art.label(t('savedN', { n: w.saved }), 18, 0xffffff, 320), mid - 15);
+      at(art.label(w.newBest ? t('newBest', { n: w.score }) : t('scoreBest', { n: w.score, b: w.best }), 18, w.newBest ? 0xffe14d : 0xffffff, 320), mid + 20);
+      at(art.label(t('again'), 20, 0xffe14d, 320), mid + 75);
+    } else if (w.state === 'win') {
+      dim();
+      const top = Math.max(this.safeTop + 100, mid - 250);
+      at(art.burst(t('win'), 0x4fc3f7, 58), top);
+      at(art.label(w.delivered ? t('delivered', { n: w.delivered }) : t('noneDelivered'), 15, 0xffe14d, 320), top + 62);
+      const card = at(new Container(), top + 122);
+      card.addChild(art.panel(324, 70, 0xfff6c9), art.plain(fact(w.saved + w.level), 12.5, 296));
+      if (!w.choices.length) at(art.label(t('cont'), 19, 0xffe14d, 320), top + 200);
+      else at(art.label(t('chooseUp'), 17), top + 180);
+      w.choices.forEach((id, i) => {
+        const b = at(new Container(), top + 232 + i * 70);
+        const name = art.plain(upName(id), 15, 0, 'left'), desc = art.plain(upDesc(id), 11.5, 230, 'left'), ic = art.upIcon(id);
+        ic.position.set(-128, 0); name.position.set(-96, -13); desc.position.set(-96, 11);
+        b.addChild(art.panel(324, 60), ic, name, desc);
+        if (w.ups[id]) { const lv = art.plain('+' + w.ups[id], 12); lv.position.set(140, -18); b.addChild(lv); }
+        b.eventMode = 'static'; b.cursor = 'pointer';
+        b.on('pointerdown', e => { e.stopPropagation(); this.hooks.upgrade(id); });
+      });
+    }
+  }
+
+  private rebuildButtons() {
+    for (const child of this.buttons.removeChildren()) child.destroy({ children: true });
+    const add = (kind: Parameters<typeof art.icon>[0], x: number, act: () => void) => {
+      const b = art.icon(kind);
+      b.position.set(x, 46); b.eventMode = 'static'; b.cursor = 'pointer';
+      b.on('pointerdown', e => { e.stopPropagation(); act(); });
+      this.buttons.addChild(b);
+    };
+    if (this.w.state === 'play' || this.w.state === 'pause') add(this.w.state === 'pause' ? 'play' : 'pause', 26, this.hooks.pause);
+    add(isMuted() ? 'mute' : 'sound', W - 26, this.hooks.mute);
+  }
+
+  // dt is real time: effects keep settling during a hit-stop freeze
+  frame(dt: number) {
+    const { w } = this, H = w.H, ph = PHASES[(w.level - 1) % PHASES.length];
+    const moved = Math.max(0, w.dist - this.lastDist);
+    this.lastDist = w.dist;
+
+    this.trauma = Math.max(0, this.trauma - 1.5 * dt); this.shakeT += dt * 30;
+    this.flash = Math.max(0, this.flash - dt); this.squash = Math.max(0, this.squash - dt);
+    const sh = this.reduceMotion ? 0 : this.trauma * this.trauma;
+    this.scene.position.set(8 * Math.sin(this.shakeT * 1.7) * sh, 6 * Math.sin(this.shakeT * 2.3) * sh);
+
+    this.sand.tint = ph.sand;
+    this.dots.y = (w.dist % 48) - 48;
+    this.sign.position.set(69, w.ty - 20 + w.dist); this.sign.visible = this.sign.y < H + 60;
+    const sea = w.ty - (w.len - w.dist) - 30;
+    this.seaG.clear(); this.rocks.visible = sea > 0;
+    if (sea > 0) {
+      this.seaG.rect(-12, -12, W + 24, sea + 12).fill(ph.sea);
+      this.seaG.moveTo(-12, sea);
+      for (let x = -12; x <= W + 12; x += 12) this.seaG.lineTo(x, sea + Math.sin(x * 0.08 + w.t * 3) * 4);
+      this.seaG.lineTo(W + 12, sea - 14).lineTo(-12, sea - 14).closePath().fill(0xffffff).stroke({ width: 2.5, color: art.INK });
+      this.rocks.position.set(255, sea - 60);
+    }
+
+    this.syncEnts(w.obs);
+
+    const hidden = w.tucked > 0, playing = w.state === 'play';
+    const q = (this.squash / 0.18) ** 2;
+    this.leader.c.position.set(w.x, w.ty);
+    this.leader.c.rotation = hidden ? w.t * 8 : w.tilt;
+    this.leader.c.scale.set(1 + 0.25 * q, 1 - 0.2 * q);
+    this.leader.c.alpha = w.invuln > 0 && Math.floor(w.t * 12) % 2 ? 0.3 : 1;
+    this.leader.pose(playing ? Math.sin(w.t * 10) * 0.5 : 0, hidden);
+    this.babies.forEach((b, i) => {
+      const f = w.fol[i];
+      b.c.visible = i < w.brood && !!f;
+      if (!b.c.visible) return;
+      b.c.position.set(f.x, f.y); b.c.rotation = hidden ? w.t * 8 + i : 0;
+      b.pose(playing ? Math.sin(w.t * 10 + i * 1.3) * 0.5 : 0, hidden);
+    });
+    this.ring.clear();
+    if (playing && (hidden || w.tuckCd > 0)) {
+      const a0 = -Math.PI / 2, a1 = a0 + Math.PI * 2 * (hidden ? 1 : 1 - w.tuckCd / w.tuckCooldown);
+      this.ring.moveTo(w.x + 24 * Math.cos(a0), w.ty + 24 * Math.sin(a0)).arc(w.x, w.ty, 24, a0, a1)
+        .stroke({ width: 4, color: hidden ? 0x4fc3f7 : 0xffffff, alpha: hidden ? 1 : 0.7 });
+    }
+
+    this.trailT -= dt;
+    if (playing && this.trailT <= 0) {
+      this.trailT = 0.1;
+      this.parts.push({ x: w.x + (Math.random() - 0.5) * 10, y: w.ty + 14, vx: 0, vy: 0, life: 0.5, max: 0.5, color: 0xb08a4a, size: 3 });
+    }
+    this.fxG.clear();
+    for (const p of this.parts) {
+      p.x += p.vx * dt; p.y += p.vy * dt + moved; p.life -= dt;
+      if (p.life > 0) this.fxG.circle(p.x, p.y, p.size).fill({ color: p.color, alpha: p.life / p.max });
+    }
+    this.parts = this.parts.filter(p => p.life > 0);
+    for (const p of this.pops) {
+      p.life -= dt; p.c.y += moved - p.rise * dt;
+      const age = p.max - p.life;
+      p.c.scale.set(age < 0.12 ? 0.3 + (age / 0.12) * 0.85 : 1.15 - Math.min(0.15, (age - 0.12) * 1.5));
+      p.c.alpha = Math.min(1, p.life * 4);
+      if (p.life <= 0) p.c.destroy({ children: true });
+    }
+    this.pops = this.pops.filter(p => p.life > 0);
+
+    if (this.bubble) {
+      if (playing) this.bubbleLife -= dt;
+      if (this.bubbleLife <= 0 || w.state === 'menu' || w.state === 'over') { this.bubble.destroy({ children: true }); this.bubble = undefined; }
+      else {
+        const half = this.bubble.width / 2 + 6;
+        this.bubble.position.set(Math.max(half, Math.min(W - half, w.x)), w.ty - 62 - this.bubble.height / 2);
+        this.bubble.alpha = Math.min(1, this.bubbleLife * 3);
+      }
+    }
+
+    this.tintG.tint = ph.tint; this.tintG.alpha = ph.alpha;
+    this.moon.visible = ph.night;
+    this.flashG.alpha = this.flash * 1.2;
+
+    this.barFill.clear().roundRect(22, 10, Math.max(8, (W - 44) * Math.min(1, w.dist / w.len)), 8, 4).fill(0x4fc3f7);
+    this.lvlText.text = t('lvl', { n: w.level });
+    this.scoreText.text = w.score + (w.mult > 1 ? ' ×' + w.mult : '');
+    const hk = `${w.lives}/${w.maxLives}`;
+    if (hk !== this.heartsKey) {
+      this.heartsKey = hk;
+      for (const child of this.hearts.removeChildren()) child.destroy();
+      for (let i = 0; i < w.maxLives; i++) { const h = art.heart(i < w.lives); h.x = i * 21; this.hearts.addChild(h); }
+    }
+    const bk = `${w.state}|${isMuted()}`;
+    if (bk !== this.buttonsKey) { this.buttonsKey = bk; this.rebuildButtons(); }
+    const ok = `${w.state}|${getLang()}|${w.choices.join()}|${w.level}`;
+    if (ok !== this.overlayKey) { this.overlayKey = ok; this.rebuildOverlay(); }
+  }
+
+  // text baked into sprites has to be rebuilt when the language changes
+  relabel() { this.overlayKey = ''; }
+}
