@@ -106,3 +106,16 @@ assert.equal(w.lives, 3);
 assert.equal(w.tutorial, false);
 assert.equal(w.choices.length, 3);
 console.log('sim ok');
+
+// the magnet must finish the job: a nest or shell caught from the side has to reach the turtle at any speed, not trail behind it
+for (const level of [1, 5, 10]) for (const kind of ['nest', 'shell'] as const) {
+  const m = new World();
+  m.tutorial = false; m.resize(780); m.newGame();
+  for (let i = 1; i < level; i++) { m.dist = m.len; m.update(1 / 60); m.timer = 0; m.nextLevel(); }
+  m.ups.magnet = 2; m.obs.length = 0; m.events.length = 0;
+  (m as unknown as { nextSpawn: number }).nextSpawn = 1e9;
+  const o = (m as unknown as { add(kind: string, x: number, y: number, extra: object): { dead: boolean } }).add(kind, m.x + 90, m.ty + 5, { r: 16 });
+  for (let i = 0; i < 180 && !o.dead; i++) m.update(1 / 60);
+  assert(o.dead, `a magnet-pulled ${kind} must be collected on level ${level}`);
+}
+console.log('magnet ok');

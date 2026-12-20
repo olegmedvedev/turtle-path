@@ -275,8 +275,14 @@ export class World {
       if (o.chase) o.vx = Math.sign((this.brood ? this.fol[this.brood - 1].x : x) - o.x) * 55;
       o.y += d + o.vy * dt; o.x += o.vx * dt;
       if (o.bounce && (o.x < 20 || o.x > W - 20)) { o.vx = -o.vx; o.x = clampX(o.x); }
-      const gapTo = Math.hypot(o.x - x, o.y - ty);
-      if (o.pickup && gapTo < magnet) { o.x += (x - o.x) * Math.min(1, dt * 6); o.y += (ty - o.y) * Math.min(1, dt * 6); }
+      let gapTo = Math.hypot(o.x - x, o.y - ty);
+      if (o.pickup && gapTo < magnet && gapTo > 0) {
+        // the pull has to outrun the scrolling beach: a pull proportional to the distance settles into
+        // a fixed gap behind the turtle, and the pickup then trails along without ever being collected
+        const step = Math.min(gapTo, (this.speed + 260) * dt);
+        o.x += (x - o.x) / gapTo * step; o.y += (ty - o.y) / gapTo * step;
+        gapTo -= step;
+      }
       const hit = o.w
         ? Math.abs(o.x - x) < o.w / 2 + TURTLE_R - 4 && Math.abs(o.y - ty) < 12
         : gapTo < o.r + TURTLE_R;
